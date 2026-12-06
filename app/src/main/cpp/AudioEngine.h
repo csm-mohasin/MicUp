@@ -93,6 +93,10 @@ struct EffectParams {
     //                false = software loopback tier, zero native output (Kotlin handles monitor)
     std::atomic<bool>  injectionMode{false};
 
+    // File input mode: true = pull frames from fileRing_ (pushed by Kotlin from a decoded
+    //                  audio file) instead of the live microphone stream.
+    std::atomic<bool>  fileInputMode{false};
+
     // Monitoring now handled in Kotlin via JNI callback — param 98 unused
 
     EffectParams() {
@@ -180,6 +184,13 @@ public:
     }
     int32_t getInputDeviceId() const { return inputDeviceId_.load(std::memory_order_relaxed); }
 
+    // Push decoded file-audio frames (mono float, engine sample rate) from Kotlin.
+    // Safe to call from any thread; non-blocking; drops the frames if the ring is full
+    // (the Kotlin-side pacer should keep this from happening in normal playback).
+    void pushFileFrames(const float* data, int32_t frames) {
+        fileRing_.write(data, static_cast<size_t>(frames));
+    }
+
     // oboe callbacks
     oboe::DataCallbackResult onAudioReady(
         oboe::AudioStream* stream, void* data, int32_t frames) override;
@@ -223,6 +234,15 @@ private:
     // Ring buffer: ~0.5 sec @ 48kHz
     static constexpr size_t kRingSize = 32768;
     SPSCRingBuffer<kRingSize> ring_;
+
+    // Ring buffer fed by Kotlin when fileInputMode is on (decoded audio file, paced
+    // roughly in real time by the Kotlin side so this rarely over/underruns).
+    SPSCRingBuffer<kRingSize> fileRing_;
+    // Scratch buffer used to drain the live mic stream while file-input mode is on,
+    // so oboe's internal buffer doesn't back up and the mic can resume instantly
+    // the moment file-input mode is switched off. Sized to match kMaxFrames below
+    // (kept as a literal here since kMaxFrames is declared later in this class).
+    float drainBuf_[1024]{};
 
     // Params (UI writes, audio thread reads)
     EffectParams params_;

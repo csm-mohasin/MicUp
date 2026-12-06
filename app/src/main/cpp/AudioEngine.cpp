@@ -115,6 +115,7 @@ AudioEngine::~AudioEngine() {
 bool AudioEngine::start() {
     if (running_.load()) return true;
     ring_.reset();
+    fileRing_.reset();
     if (!openStreams()) return false;
     running_.store(true, std::memory_order_release);
     LOGI("AudioEngine started: %dHz, %d frames/burst", sampleRate_, framesPerBurst_);
@@ -224,15 +225,30 @@ oboe::DataCallbackResult AudioEngine::onAudioReady(
         return oboe::DataCallbackResult::Continue;
     }
 
-    // Read from input stream (non-blocking, 0ns timeout)
-    oboe::ResultWithValue<int32_t> readResult =
-        inputStream_->read(out, numFrames, 0);
+    if (params_.fileInputMode.load(std::memory_order_relaxed)) {
+        // File-input mode: pull from fileRing_ (fed by Kotlin) instead of the mic.
+        // Still drain the live mic stream into a scratch buffer so oboe's internal
+        // buffer doesn't overflow and the mic resumes cleanly once this is switched off.
+        int32_t drainFrames = std::min(numFrames, 1024);
+        inputStream_->read(drainBuf_, drainFrames, 0);
 
-    int32_t framesRead = (readResult) ? readResult.value() : 0;
+        size_t avail = fileRing_.available_read();
+        size_t toRead = std::min(static_cast<size_t>(numFrames), avail);
+        if (toRead > 0) fileRing_.read(out, toRead);
+        if (toRead < static_cast<size_t>(numFrames)) {
+            std::fill(out + toRead, out + numFrames, 0.0f);
+        }
+    } else {
+        // Read from input stream (non-blocking, 0ns timeout)
+        oboe::ResultWithValue<int32_t> readResult =
+            inputStream_->read(out, numFrames, 0);
 
-    if (framesRead < numFrames) {
-        // Zero-fill remaining frames to avoid glitches
-        std::fill(out + framesRead, out + numFrames, 0.0f);
+        int32_t framesRead = (readResult) ? readResult.value() : 0;
+
+        if (framesRead < numFrames) {
+            // Zero-fill remaining frames to avoid glitches
+            std::fill(out + framesRead, out + numFrames, 0.0f);
+        }
     }
 
     // Measure input level (no log, no alloc — safe for RT)
@@ -639,5 +655,25 @@ Java_com_micplugin_audio_OboeEngine_nativeGetInputSessionId(
     return engine ? engine->getInputSessionId() : -1;
 }
 
+JNIEXPORT void JNICALL
+Java_com_micplugin_audio_OboeEngine_nativeSetFileInputMode(
+    JNIEnv*, jobject, jlong handle, jboolean enabled) {
+    auto* engine = reinterpret_cast<micplugin::AudioEngine*>(handle);
+    if (!engine) return;
+    engine->params().fileInputMode.store(enabled == JNI_TRUE, std::memory_order_relaxed);
+    LOGI("File input mode: %s", enabled ? "ON (file feeds virtual mic)" : "OFF (live mic)");
+}
+
+JNIEXPORT void JNICALL
+Java_com_micplugin_audio_OboeEngine_nativePushFileFrames(
+    JNIEnv* env, jobject, jlong handle, jfloatArray data, jint frames) {
+    auto* engine = reinterpret_cast<micplugin::AudioEngine*>(handle);
+    if (!engine || !data) return;
+    jfloat* elems = env->GetFloatArrayElements(data, nullptr);
+    if (elems) {
+        engine->pushFileFrames(reinterpret_cast<float*>(elems), frames);
+        env->ReleaseFloatArrayElements(data, elems, JNI_ABORT); // we only read, nothing to write back
+    }
+}
 
 } // extern "C"
