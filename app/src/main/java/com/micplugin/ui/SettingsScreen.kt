@@ -1,5 +1,7 @@
 package com.micplugin.ui
 
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
@@ -198,6 +200,44 @@ fun SettingsScreen(navController: NavController, vm: AudioViewModel = hiltViewMo
                             }
                         }
                     }
+                }
+            }
+
+            // ── File Input (play a file into the virtual mic) ──────────────────
+            SettingsSection("File Input") {
+                val playing by vm.fileInputPlaying.collectAsState()
+                val fileName by vm.fileInputName.collectAsState()
+                val launcher = rememberLauncherForActivityResult(
+                    contract = androidx.activity.result.contract.ActivityResultContracts.OpenDocument(),
+                ) { uri ->
+                    if (uri != null) {
+                        context.contentResolver.takePersistableUriPermission(
+                            uri, android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION,
+                        )
+                        vm.playFileAsInput(context, uri)
+                    }
+                }
+                Text(
+                    "Streams an audio file into the virtual mic instead of your voice. " +
+                    "Live mic resumes the moment you stop this.",
+                    fontSize = 10.sp, color = StudioColors.TextMuted, lineHeight = 14.sp,
+                )
+                Spacer(Modifier.height(8.dp))
+                if (playing) {
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically) {
+                        Text(fileName ?: "Playing file…", fontSize = 12.sp, color = StudioColors.Accent)
+                        Button(
+                            onClick = { vm.stopFileInput() },
+                            colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFFF6B6B)),
+                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
+                        ) { Text("Stop", fontSize = 11.sp) }
+                    }
+                } else {
+                    Button(
+                        onClick = { launcher.launch(arrayOf("audio/*")) },
+                        colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF00B4D8)),
+                    ) { Text("Pick Audio File", fontSize = 12.sp) }
                 }
             }
 

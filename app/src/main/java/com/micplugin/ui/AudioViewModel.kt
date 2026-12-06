@@ -367,4 +367,33 @@ class AudioViewModel @Inject constructor(
             .edit().putInt("input_device_id", deviceId).apply()
     }
 
+    // ── File input (play a music/audio file into the virtual mic instead of live mic) ──
+
+    private var fileAudioSource: com.micplugin.audio.FileAudioSource? = null
+
+    private val _fileInputPlaying = MutableStateFlow(false)
+    val fileInputPlaying: kotlinx.coroutines.flow.StateFlow<Boolean> = _fileInputPlaying
+
+    private val _fileInputName = MutableStateFlow<String?>(null)
+    val fileInputName: kotlinx.coroutines.flow.StateFlow<String?> = _fileInputName
+
+    /** Starts streaming [uri] into the virtual mic in place of the live microphone. */
+    fun playFileAsInput(context: android.content.Context, uri: android.net.Uri, loop: Boolean = true) {
+        val source = fileAudioSource ?: com.micplugin.audio.FileAudioSource(context.applicationContext, audioEngine)
+            .also { fileAudioSource = it }
+        source.play(uri, loop)
+        _fileInputPlaying.value = true
+        _fileInputName.value = context.contentResolver.query(uri, null, null, null, null)?.use { c ->
+            val idx = c.getColumnIndex(android.provider.OpenableColumns.DISPLAY_NAME)
+            if (idx >= 0 && c.moveToFirst()) c.getString(idx) else null
+        } ?: uri.lastPathSegment
+    }
+
+    /** Stops file playback and switches the virtual mic back to the live microphone. */
+    fun stopFileInput() {
+        fileAudioSource?.stop()
+        _fileInputPlaying.value = false
+        _fileInputName.value = null
+    }
+
 }
