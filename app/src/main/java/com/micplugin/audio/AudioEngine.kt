@@ -70,6 +70,9 @@ class AudioEngine @Inject constructor(
     fun setMasterBypass(bypass: Boolean) = oboe.setParam(99, 0, if (bypass) 1f else 0f)
     fun setInjectionMode(enabled: Boolean) = oboe.setInjectionMode(enabled)
     fun setInputDevice(deviceId: Int) = oboe.setInputDevice(deviceId)
+    fun setFileInputMode(enabled: Boolean) = oboe.setFileInputMode(enabled)
+    fun pushFileFrames(data: FloatArray, frames: Int) = oboe.pushFileFrames(data, frames)
+    fun getSampleRate(): Int = oboe.getSampleRate()
 
     // ── Built-in effect param setters (all RT-safe via atomic stores) ──────────
     fun setGateThreshold(db: Float)   = oboe.setParam(0, 0, db)

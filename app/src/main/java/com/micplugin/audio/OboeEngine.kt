@@ -62,6 +62,16 @@ class OboeEngine @Inject constructor() {
         if (engineHandle != 0L) nativeSetInputDevice(engineHandle, deviceId)
     }
 
+    /** true = feed the engine from pushFileFrames() instead of the live microphone. */
+    fun setFileInputMode(enabled: Boolean) {
+        if (engineHandle != 0L) nativeSetFileInputMode(engineHandle, enabled)
+    }
+
+    /** Push decoded mono float PCM (at the engine's sample rate) while file-input mode is on. */
+    fun pushFileFrames(data: FloatArray, frames: Int) {
+        if (engineHandle != 0L) nativePushFileFrames(engineHandle, data, frames)
+    }
+
     fun setMonitorCallback(callback: ((FloatArray, Int) -> Unit)?) {
         if (engineHandle != 0L) nativeSetMonitorCallback(engineHandle, callback)
     }
@@ -97,4 +107,6 @@ class OboeEngine @Inject constructor() {
     private external fun nativeGetSampleRate(handle: Long): Int
     private external fun nativeGetInputSessionId(handle: Long): Int
     private external fun nativeGetFramesPerBurst(handle: Long): Int
+    private external fun nativeSetFileInputMode(handle: Long, enabled: Boolean)
+    private external fun nativePushFileFrames(handle: Long, data: FloatArray, frames: Int)
 }
