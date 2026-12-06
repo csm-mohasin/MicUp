@@ -26,8 +26,17 @@ jobs:
       # the "tools" package bug in android-actions/setup-android@v3 entirely.
       - name: Install NDK and CMake
         run: |
-          yes | sdkmanager --licenses >/dev/null || true
-          sdkmanager --install "ndk;26.3.11579264" "cmake;3.22.1"
+          # Locate sdkmanager on the runner's pre-installed SDK (path/name varies by image).
+          SDKMANAGER=$(find "$ANDROID_HOME" "$ANDROID_SDK_ROOT" -maxdepth 4 -name sdkmanager -type f 2>/dev/null | head -n1)
+          if [ -z "$SDKMANAGER" ]; then
+            echo "sdkmanager not found under ANDROID_HOME/ANDROID_SDK_ROOT — printing SDK layout for debugging:"
+            find "$ANDROID_HOME" "$ANDROID_SDK_ROOT" -maxdepth 3 2>/dev/null
+            exit 1
+          fi
+          echo "Using sdkmanager at $SDKMANAGER"
+          chmod +x "$SDKMANAGER"
+          yes | "$SDKMANAGER" --licenses >/dev/null || true
+          "$SDKMANAGER" --install "ndk;26.3.11579264" "cmake;3.22.1"
 
       - name: Make gradlew executable
         run: chmod +x gradlew
