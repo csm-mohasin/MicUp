@@ -207,6 +207,7 @@ fun SettingsScreen(navController: NavController, vm: AudioViewModel = hiltViewMo
             SettingsSection("File Input") {
                 val playing by vm.fileInputPlaying.collectAsState()
                 val fileName by vm.fileInputName.collectAsState()
+                val error by vm.fileInputError.collectAsState()
                 val launcher = rememberLauncherForActivityResult(
                     contract = androidx.activity.result.contract.ActivityResultContracts.OpenDocument(),
                 ) { uri ->
@@ -238,6 +239,22 @@ fun SettingsScreen(navController: NavController, vm: AudioViewModel = hiltViewMo
                         onClick = { launcher.launch(arrayOf("audio/*")) },
                         colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF00B4D8)),
                     ) { Text("Pick Audio File", fontSize = 12.sp) }
+                }
+                if (error != null) {
+                    Spacer(Modifier.height(8.dp))
+                    Row(
+                        Modifier
+                            .fillMaxWidth()
+                            .background(Color(0x33FF6B6B), RoundedCornerShape(6.dp))
+                            .padding(10.dp),
+                    ) {
+                        Text(
+                            "⚠ $error",
+                            fontSize = 11.sp,
+                            color = Color(0xFFFF8A8A),
+                            lineHeight = 15.sp,
+                        )
+                    }
                 }
             }
 

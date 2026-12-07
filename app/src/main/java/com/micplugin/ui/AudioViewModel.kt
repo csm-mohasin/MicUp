@@ -377,16 +377,32 @@ class AudioViewModel @Inject constructor(
     private val _fileInputName = MutableStateFlow<String?>(null)
     val fileInputName: kotlinx.coroutines.flow.StateFlow<String?> = _fileInputName
 
+    private val _fileInputError = MutableStateFlow<String?>(null)
+    val fileInputError: kotlinx.coroutines.flow.StateFlow<String?> = _fileInputError
+
     /** Starts streaming [uri] into the virtual mic in place of the live microphone. */
     fun playFileAsInput(context: android.content.Context, uri: android.net.Uri, loop: Boolean = true) {
+        _fileInputError.value = null
+
         val source = fileAudioSource ?: com.micplugin.audio.FileAudioSource(context.applicationContext, audioEngine)
             .also { fileAudioSource = it }
+
+        source.onError = { reason ->
+            _fileInputError.value = reason
+            _fileInputPlaying.value = false
+        }
+
         source.play(uri, loop)
-        _fileInputPlaying.value = true
-        _fileInputName.value = context.contentResolver.query(uri, null, null, null, null)?.use { c ->
-            val idx = c.getColumnIndex(android.provider.OpenableColumns.DISPLAY_NAME)
-            if (idx >= 0 && c.moveToFirst()) c.getString(idx) else null
-        } ?: uri.lastPathSegment
+
+        // play() returns immediately even on failure (e.g. engine not running) — onError
+        // already fired synchronously in that case, so only flip to "playing" if it didn't.
+        if (_fileInputError.value == null) {
+            _fileInputPlaying.value = true
+            _fileInputName.value = context.contentResolver.query(uri, null, null, null, null)?.use { c ->
+                val idx = c.getColumnIndex(android.provider.OpenableColumns.DISPLAY_NAME)
+                if (idx >= 0 && c.moveToFirst()) c.getString(idx) else null
+            } ?: uri.lastPathSegment
+        }
     }
 
     /** Stops file playback and switches the virtual mic back to the live microphone. */
@@ -394,6 +410,7 @@ class AudioViewModel @Inject constructor(
         fileAudioSource?.stop()
         _fileInputPlaying.value = false
         _fileInputName.value = null
+        _fileInputError.value = null
     }
 
 }
