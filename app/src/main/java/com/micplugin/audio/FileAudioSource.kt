@@ -33,23 +33,49 @@ class FileAudioSource(
     @Volatile var isPlaying: Boolean = false
         private set
 
+    /** Set this to get a human-readable reason whenever playback fails to start or dies mid-way. */
+    var onError: ((String) -> Unit)? = null
+
     /** Starts decoding [uri] and feeding it into the engine as the "microphone" input. */
     fun play(uri: Uri, loop: Boolean = true) {
         stop()
+
+        // Most "it's not working" reports trace back to the native engine simply not
+        // running yet — fail fast with a clear reason instead of silently doing nothing.
+        if (!engine.status.value.isRunning) {
+            onError?.invoke("Engine বন্ধ আছে — আগে মূল স্ক্রিনে পাওয়ার বাটনে চেপে চালু করুন")
+            return
+        }
+
         engine.setFileInputMode(true)
         isPlaying = true
         job = scope.launch {
             try {
+                var ranAtLeastOnce = false
                 do {
                     decodeAndPump(uri)
+                    ranAtLeastOnce = true
                 } while (loop && isActive)
+                if (!ranAtLeastOnce) {
+                    onError?.invoke("ফাইল থেকে কোনো অডিও frame পাওয়া যায়নি")
+                }
+            } catch (e: SecurityException) {
+                onError?.invoke("ফাইল খোলার অনুমতি নেই (permission revoked) — আবার file pick করুন")
+            } catch (e: java.io.FileNotFoundException) {
+                onError?.invoke("ফাইলটা খুঁজে পাওয়া যায়নি — এটা মুছে/সরানো হয়ে থাকতে পারে")
+            } catch (e: UnsupportedFormatException) {
+                onError?.invoke(e.message ?: "এই ফরম্যাট সাপোর্টেড না")
             } catch (e: Exception) {
-                Log.e(TAG, "File playback failed: $e")
+                Log.e(TAG, "File playback failed", e)
+                onError?.invoke("Playback ব্যর্থ: ${e.javaClass.simpleName} — ${e.message ?: "কারণ জানা যায়নি"}")
             } finally {
                 isPlaying = false
+                engine.setFileInputMode(false)
             }
         }
     }
+
+    private class UnsupportedFormatException(message: String) : Exception(message)
 
     /** Stops playback and switches the engine back to the live microphone. */
     fun stop() {
@@ -63,7 +89,12 @@ class FileAudioSource(
     private suspend fun decodeAndPump(uri: Uri) {
         val targetRate = engine.getSampleRate().takeIf { it > 0 } ?: 48000
         val extractor = MediaExtractor()
-        extractor.setDataSource(context, uri, null)
+        try {
+            extractor.setDataSource(context, uri, null)
+        } catch (e: Exception) {
+            extractor.release()
+            throw UnsupportedFormatException("ফাইলটা খোলা যায়নি (অজানা/ভাঙা ফরম্যাট): ${e.message}")
+        }
 
         var trackIndex = -1
         var format: MediaFormat? = null
@@ -73,9 +104,8 @@ class FileAudioSource(
             if (mime.startsWith("audio/")) { trackIndex = i; format = f; break }
         }
         if (trackIndex < 0 || format == null) {
-            Log.e(TAG, "No audio track found in $uri")
             extractor.release()
-            return
+            throw UnsupportedFormatException("ফাইলে কোনো audio track পাওয়া যায়নি")
         }
         extractor.selectTrack(trackIndex)
 
@@ -83,9 +113,15 @@ class FileAudioSource(
         val srcRate = format.getInteger(MediaFormat.KEY_SAMPLE_RATE)
         val srcChannels = format.getInteger(MediaFormat.KEY_CHANNEL_COUNT)
 
-        val codec = MediaCodec.createDecoderByType(mime)
-        codec.configure(format, null, null, 0)
-        codec.start()
+        val codec = try {
+            MediaCodec.createDecoderByType(mime).apply {
+                configure(format, null, null, 0)
+                start()
+            }
+        } catch (e: Exception) {
+            extractor.release()
+            throw UnsupportedFormatException("এই অডিও codec ($mime) এই ফোনে সাপোর্টেড না: ${e.message}")
+        }
 
         val bufferInfo = MediaCodec.BufferInfo()
         var sawInputEOS = false
